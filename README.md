@@ -6,9 +6,10 @@
 [![install size](https://img.shields.io/npm/unpacked-size/@mdaemon/emitter)](https://packagephobia.com/result?p=@mdaemon/emitter)
 [![CI](https://github.com/mdaemon-technologies/emitter/actions/workflows/node.js.yml/badge.svg)](https://github.com/mdaemon-technologies/emitter/actions/workflows/node.js.yml)
 
-A basic event emitter / publish subscribe library used by MDaemon Webmail
-
-A dependency free event emitter library. The "emitter" provides pub/sub options
+A dependency-free event emitter / publish-subscribe library, used by MDaemon
+Webmail. It supports namespaces, priorities, one-time handlers and wildcard
+event names. It runs on Node 18 and later, and its CommonJS and UMD bundles are
+ES5, so they also run in browsers without transpiling.
 
 ## Install
 
@@ -33,7 +34,8 @@ const Emitter = require("@mdaemon/emitter");
 <script type="text/javascript" src="/path_to_modules/dist/emitter.umd.js"></script>
 ```
 
-The UMD bundle defines a global `Emitter`.
+The UMD bundle defines a global `Emitter`. Under an AMD loader such as
+RequireJS, it defines an anonymous module instead.
 
 ### TypeScript
 
@@ -106,7 +108,8 @@ emitter.emit("test", "calling all");
 emitter.off("test");
 
 // registering more than once against the same name and namespace keeps every
-// handler, and they are called in priority order
+// handler. They are called in priority order (see below), and handlers with
+// the same priority are called in the order they were registered
 emitter.on("queued", "namespace", () => { console.log("first"); });
 emitter.on("queued", "namespace", () => { console.log("second"); });
 
@@ -152,13 +155,18 @@ emitter.off("saved", audit);
 
 // event names may contain wildcards: "*" matches any run of characters and
 // "?" matches exactly one. The whole name has to match, so "user.*" matches
-// "user.created" but not "superuser.created"
+// "user.created" but not "superuser.created". Every handler is called with
+// the emitted data and the name that was emitted
 emitter.on("user.*", (input, name) => {
     console.log(name, input);
 });
 
 emitter.emit("user.created", "a new user");
 // user.created a new user
+
+// off and isRegistered take the name exactly as it was registered, so a
+// wildcard handler is removed by its pattern, not by a name it matches
+emitter.off("user.*");
 
 // your flavor of pub/sub may vary
 // emitter.register === emitter.on === emitter.subscribe 
@@ -223,6 +231,14 @@ emitter.isRegistered("test2", "namespace");
 emitter.propagate("another test", "test2");
 // test2 another test
 
+// its parameters are the ones a handler receives, and every method is bound
+// to its emitter, so propagate can forward events from another emitter
+const source = new Emitter();
+source.on("test2", emitter.propagate);
+
+source.emit("test2", "forwarded");
+// test2 forwarded
+
 // offAll will remove all subscriptions for a given namespace
 // (offAll("") removes only the handlers registered with "", and likewise for
 // undefined and null, so offAll() never clears the default "all" namespace)
@@ -266,12 +282,17 @@ emitter.emit("test4");
 emitter.getEvents("test3").map((ev) => ev.priority);
 // [ 2, 0 ]
 
-// triggerOneTime calls and removes only the one-time handlers for an event
+// emit calls the regular handlers first, then the one-time handlers in the
+// order they were registered. triggerOneTime calls and removes only the
+// one-time handlers for an event
 emitter.on("mixed", () => { console.log("regular handler"); });
 emitter.once("mixed", () => { console.log("one-time handler"); });
 
 emitter.triggerOneTime("mixed");
 // one-time handler
+
+emitter.emit("mixed");
+// regular handler
 
 // config returns the frozen configuration, with any defaults filled in
 emitter.config.maxListeners;
