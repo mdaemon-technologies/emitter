@@ -18,35 +18,35 @@
 */
 
 const is = (function () {
-  var isObject = function (val: any) {
+  const isObject = function (val: any) {
     return typeof val === "object" && val !== null && !Array.isArray(val);
   };
 
-  var isString = function (str: any) {
+  const isString = function (str: any) {
     return typeof str === "string";
   };
 
-  var isArray = function (arr: any) {
+  const isArray = function (arr: any) {
     return Array.isArray(arr);
   };
 
-  var isBoolean = function (bool: any) {
+  const isBoolean = function (bool: any) {
     return typeof bool === "boolean";
   };
 
-  var isNumber = function (num: any) {
+  const isNumber = function (num: any) {
     return typeof num === "number";
   };
 
-  var isFunction = function (func: any) {
+  const isFunction = function (func: any) {
     return typeof func === "function";
   };
 
-  var isNull = function (val: any) {
+  const isNull = function (val: any) {
     return val === null;
   };
 
-  var isUndefined = function (val: any) {
+  const isUndefined = function (val: any) {
     return val === undefined || typeof val === "undefined";
   };
 

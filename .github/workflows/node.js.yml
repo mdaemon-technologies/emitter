@@ -9,14 +9,18 @@ on:
   pull_request:
     branches: [ "main" ]
 
+permissions:
+  contents: read
+
 jobs:
+  # Builds and runs the full test suite. Vitest 5 needs Node ^22.12, ^24 or >=26 (not 23 or 25).
   build:
 
     runs-on: ubuntu-latest
 
     strategy:
       matrix:
-        node-version: [18.x, 20.x, 22.x, 24.x, 26.x]
+        node-version: [22.x, 24.x, 26.x]
         # See supported Node.js release schedule at https://nodejs.org/en/about/releases/
 
     steps:
@@ -29,6 +33,39 @@ jobs:
         node-version: ${{ matrix.node-version }}
         cache: 'npm'
     - run: npm ci
-    - run: npm run build --if-present
+    # The build keeps dist/ (emptyOutDir is off for the hand-written typings), so delete the
+    # bundles first: a bundle the build no longer writes then shows up as deleted.
+    - name: Delete the committed bundles
+      run: rm -f dist/*.js dist/*.cjs dist/*.mjs
+    - run: npm run build
+    # git status, not git diff, so a file the build adds to dist/ (and npm would publish) fails too.
+    - name: Check the committed dist/ matches a fresh build
+      run: |
+        git status --porcelain -- dist
+        test -z "$(git status --porcelain -- dist)"
     - run: npm test
-    
+
+  # The package supports Node 18 and 20, which the build and test tools no longer run on.
+  # This loads the committed bundles (kept current by the check above) on those versions.
+  # It needs no dependencies, so there is no npm ci, and it runs node directly rather than
+  # `npm run smoke`, because the devEngines check in package.json makes npm refuse these versions.
+  runtime:
+
+    # Only once the build job has shown the committed bundles match a fresh build.
+    needs: build
+    runs-on: ubuntu-latest
+
+    strategy:
+      matrix:
+        node-version: [18.x, 20.x]
+
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+      with:
+        persist-credentials: false
+    - name: Use Node.js ${{ matrix.node-version }}
+      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1   # v7.1.0
+      with:
+        node-version: ${{ matrix.node-version }}
+    - run: node scripts/smoke-dist.mjs
+

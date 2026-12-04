@@ -1,0 +1,11 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "target": "es5",
+    "ignoreDeprecations": "6.0",
+    "lib": ["es5"],
+    "types": []
+  },
+  "include": ["src/emitter.ts", "src/is.ts", "src/es5-console.d.ts", "src/es5-lib.check.ts"],
+  "exclude": []
+}

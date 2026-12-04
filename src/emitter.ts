@@ -43,7 +43,13 @@ interface IMany {
 }
 
 type RegisterFn = (name: string, arg1: Callback | string, arg2?: Callback | string | number, arg3?: number) => void;
-type UnregisterFn = (name: string, namespace?: string) => void;
+/* A rest parameter of tuples rather than overloads, matching dist/emitter.d.ts,
+ * so that a subclass can still override unregister(name, namespace?). */
+type UnregisterArgs =
+  | [namespace?: string]
+  | [func: Callback, namespace?: string]
+  | [namespace: string | undefined, func: Callback];
+type UnregisterFn = (name: string, ...args: UnregisterArgs) => void;
 type TriggerFn = (name: string, data?: any) => void;
 
 const MAX_LISTENERS = 50;
@@ -152,11 +158,15 @@ function toHandler(value: any, fallback: any): any {
  * Returns the namespace to use, falling back to the default when none, or an
  * empty one, was supplied.
  *
+ * Only undefined, null and "" fall back. Any other value, falsy ones such as
+ * 0 included, is kept, so registration and lookup agree on where a handler
+ * lives.
+ *
  * @param {string} [value] - The supplied namespace.
  * @returns {string} The namespace to use.
  */
-function toNamespace(value?: string): string {
-  return value ? value : DEFAULT_NAMESPACE;
+function toNamespace(value?: string | null): string {
+  return value === undefined || value === null || value === "" ? DEFAULT_NAMESPACE : value;
 }
 
 /**
@@ -183,13 +193,30 @@ class EmitterEvent implements IEvent {
   func: Callback;
   priority: number;
   isWildcard: boolean;
+  /* The namespace exactly as the caller gave it, before "", undefined and
+   * null were read as "all". offAll() with one of those values matches on
+   * this, so it removes what 3.1.0, which stored them as given, removed.
+   * getEvents() hands these objects out, so it is defined non-enumerable in
+   * the constructor; `declare` keeps either compiler from also emitting an
+   * enumerable class field for it. */
+  declare readonly _emitter_givenNamespace: any;
 
-  constructor(name: string, namespace: string, func: Callback, priority?: number) {
+  /**
+   * Creates a registration.
+   *
+   * @param {string} name - The event name, possibly a wildcard pattern.
+   * @param {string} namespace - The namespace, with "", undefined and null already read as "all".
+   * @param {Function} func - The handler.
+   * @param {number} [priority] - The priority; NORMAL_PRIORITY when not a number.
+   * @param {*} givenNamespace - The namespace exactly as the caller gave it, for offAll().
+   */
+  constructor(name: string, namespace: string, func: Callback, priority: number | undefined, givenNamespace: any) {
     this.name = name;
     this.namespace = namespace;
     this.func = func;
-    this.priority = is.number(priority) ? (priority as number) : NORMAL_PRIORITY;
+    this.priority = is.number(priority) ? priority : NORMAL_PRIORITY;
     this.isWildcard = name.indexOf("*") > -1 || name.indexOf("?") > -1;
+    Object.defineProperty(this, "_emitter_givenNamespace", { value: givenNamespace });
   }
 
   /**
@@ -335,15 +362,19 @@ class Emitter {
    * @param {string} name - The event name, used only for the error message.
    * @param {string|Function} arg1 - The namespace, or the handler.
    * @param {Function} [arg2] - The handler, when a namespace was given.
-   * @returns {Object} The resolved namespace and handler.
+   * @returns {Object} The resolved namespace, the handler, and the namespace as given.
    */
-  private resolveHandler(name: string, arg1: Callback | string, arg2?: Callback): { namespace: string, callback: Callback } {
-    const namespace = is.func(arg1) ? DEFAULT_NAMESPACE : arg1 as string;
+  private resolveHandler(name: string, arg1: Callback | string, arg2?: Callback): { namespace: string, callback: Callback, given: any } {
     const callback = is.func(arg1) ? arg1 as Callback : arg2 as Callback;
 
     assertHandler(name, callback);
 
-    return { namespace: namespace, callback: callback };
+    /* Normalized the same way unregister() and isRegistered() read it, so an
+     * undefined, null or "" namespace lands in "all" where they will find it.
+     * The value as given is kept for offAll(). */
+    const given = is.func(arg1) ? DEFAULT_NAMESPACE : arg1;
+
+    return { namespace: toNamespace(given as string), callback: callback, given: given };
   }
 
   /**
@@ -401,13 +432,16 @@ class Emitter {
     let namespace: string;
     let callback: Callback;
     let priority: number | undefined;
+    let given: any;
     if (is.func(arg1)) {
       callback = arg1 as Callback;
-      namespace = is.string(arg2) ? arg2 as string : DEFAULT_NAMESPACE;
-      priority = is.number(arg2) ? arg2 as number : arg3;
+      /* Only a string after the handler is a namespace, as in 3.1.0. */
+      given = is.string(arg2) ? arg2 : DEFAULT_NAMESPACE;
+      namespace = toNamespace(given);
+      priority = is.number(arg2) ? arg2 : arg3;
     }
     else {
-      ({ namespace, callback } = this.resolveHandler(name, arg1, arg2 as Callback));
+      ({ namespace, callback, given } = this.resolveHandler(name, arg1, arg2 as Callback));
       priority = arg3;
     }
 
@@ -416,7 +450,7 @@ class Emitter {
       return;
     }
 
-    this._emitter_events.push(new EmitterEvent(name, namespace, callback, priority));
+    this._emitter_events.push(new EmitterEvent(name, namespace, callback, priority, given));
     this._emitter_events.sort((a, b) => b.priority - a.priority);
   }
 
@@ -444,7 +478,7 @@ class Emitter {
       return;
     }
 
-    this._emitter_oneTime.push(new EmitterEvent(name, resolved.namespace, resolved.callback, NORMAL_PRIORITY));
+    this._emitter_oneTime.push(new EmitterEvent(name, resolved.namespace, resolved.callback, NORMAL_PRIORITY, resolved.given));
   }
 
   /**
@@ -461,8 +495,8 @@ class Emitter {
 
     const keys = Object.keys(obj);
 
-    /* The whole object is checked up front so that a bad entry cannot leave a
-     * partial set of registrations behind. */
+    /* The whole object is checked up front so that a bad entry cannot leave
+     * a partial set of registrations behind. */
     for (let idx = 0, iMax = keys.length; idx < iMax; idx += 1) {
       assertHandler(keys[idx], obj[keys[idx]]);
     }
@@ -473,35 +507,86 @@ class Emitter {
   }
 
   /**
-   * Unregisters event handlers based on the name and namespace.
+   * Unregisters event handlers based on the name, the namespace and,
+   * optionally, the handler.
    *
-   * The namespace defaults to 'all'. Every handler registered under the given
-   * name and namespace is removed, one-time handlers included. Note that 'all'
-   * is the default namespace, not a wildcard: handlers registered under an
-   * explicit namespace are only removed by passing that namespace, or by
-   * offAll().
+   * The namespace defaults to 'all'. Without a handler, every handler
+   * registered under the given name and namespace is removed; with one, only
+   * the registrations of that function are. One-time handlers are included
+   * either way. Note that 'all' is the default namespace, not a wildcard:
+   * handlers registered under an explicit namespace are only removed by
+   * passing that namespace, or by offAll().
    *
-   * @param {string} name - The name of the event.
-   * @param {string} [namespace='all'] - The namespace of the handler.
+   * The handler may come before or after the namespace, matching the forms
+   * register() accepts. An undefined or null handler counts as none, so
+   * off(name, ns, undefined) is off(name, ns) and off(name, undefined) is
+   * off(name). Any other handler that is not a function removes nothing, and
+   * the configured onWarning handler is called.
+   *
+   * During an emit, the regular handlers were collected when it started, so
+   * removing one does not stop it being called by that emit; one-time
+   * handlers are collected after the regular handlers run, so removing one
+   * from a regular handler does stop it.
+   *
+   * @param {string} name - The name of the event, exactly as it was registered.
+   * @param {...(string|Function)} args - The namespace, the handler, or both, in either order.
    */
-  unregister(name: string, namespace?: string): void {
+  unregister(name: string, ...args: UnregisterArgs): void {
     if (!name) {
       return;
     }
 
-    const ns = toNamespace(namespace);
+    const arg1: Callback | string | undefined = args[0];
+    const arg2: Callback | string | undefined = args[1];
 
-    this.removeWhere((ev) => ev.name === name && ev.namespace === ns);
+    /* With the handler first, only a string after it is a namespace, as in
+     * register(), so anything else there (such as a priority copied from the
+     * on() call) leaves the default namespace. */
+    let ns: string;
+    let handler: Callback | undefined;
+    if (is.func(arg1)) {
+      handler = arg1 as Callback;
+      ns = toNamespace(is.string(arg2) ? arg2 : undefined);
+    }
+    else {
+      /* An undefined or null handler means none was given, so that overrides
+       * and wrappers forwarding every parameter keep the 3.1.0 behaviour. Any
+       * other value that is not a function is a mistake, and treating it as
+       * "no handler" would remove every handler in the namespace, so remove
+       * nothing and say so. */
+      if (arg2 !== undefined && arg2 !== null && !is.func(arg2)) {
+        this._emitter_config.onWarning(`The handler to remove from event ${name} is not a function, so nothing was removed`);
+        return;
+      }
+
+      handler = arg2 as Callback | undefined;
+      ns = toNamespace(arg1 as string);
+    }
+
+    this.removeWhere((ev) => ev.name === name && ev.namespace === ns && (!handler || ev.func === handler));
   }
 
   /**
    * Removes all event handlers with the given namespace, one-time handlers
    * included.
    *
-   * @param {string} namespace - The namespace to clear.
+   * Registering with "", undefined or null puts a handler in the default
+   * 'all' namespace, but offAll() with one of those values removes only the
+   * handlers registered with that same value, as 3.1.0 did when it stored
+   * them as given. So onMany('', handlers) is still undone by offAll(''),
+   * without removing the handlers other code registered with no namespace,
+   * and offAll() with no argument never clears 'all'. offAll('all') clears
+   * the whole default namespace, those registrations included.
+   *
+   * @param {string|null} [namespace] - The namespace to clear.
    */
-  offAll(namespace: string): void {
-    this.removeWhere((ev) => ev.namespace === namespace);
+  offAll(namespace?: string | null): void {
+    if (namespace === "" || namespace === undefined || namespace === null) {
+      this.removeWhere((ev) => ev._emitter_givenNamespace === namespace);
+    }
+    else {
+      this.removeWhere((ev) => ev.namespace === namespace);
+    }
   }
 
   /**

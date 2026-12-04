@@ -5,6 +5,100 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.2.0] - 2026-12-04
+
+### Added
+
+- `unregister`, `off` and `unsubscribe` accept the handler to remove, in the
+  same positions `register` accepts it: `off(name, func)`,
+  `off(name, func, namespace)` and `off(name, namespace, func)`. Only the
+  registrations of that function under that exact name and namespace are
+  removed, one-time handlers included, so other handlers on the same event
+  stay registered. Without a namespace the default `'all'` namespace is used,
+  as with `off(name)`, so a handler registered under another namespace is not
+  touched. As with `off(name)`, a regular handler removed during an emit is
+  still called by that emit, while a one-time handler removed by a regular
+  handler is not, because one-time handlers are collected after the regular
+  ones run. An `undefined` or `null` handler counts as none, so
+  `off(name, namespace, undefined)` is `off(name, namespace)`, and wrappers
+  or overrides that forward every parameter keep working. In the
+  `(name, func, namespace)` form, a third argument that is not a string is
+  ignored and the default `'all'` namespace is used, as `register` does.
+- The `UnregisterArgs` type, which describes the arguments `unregister` takes
+  after the name, for a subclass that overrides it.
+- The typings declare `offAll(namespace?: string | null)`, so the
+  `offAll()`, `offAll(undefined)` and `offAll(null)` calls described under
+  Fixed compile without a cast.
+
+### Changed
+
+- In the `(name, namespace, handler)` form of `unregister`, `off` or
+  `unsubscribe`, a handler that is not a function, `undefined` or `null` now
+  removes nothing and is reported through `onWarning`. Before, it was
+  ignored, so `off(name, namespace, "typo")` removed every handler for that
+  name in the namespace.
+- `offAll('all')` also removes the handlers registered with a `''`,
+  `undefined` or `null` namespace, since those now live in `'all'` (see
+  Fixed). In 3.1.0 they were stored under their own value and `offAll('all')`
+  left them alone.
+- The typings declare the new forms as a rest parameter of tuples rather than
+  overloads, so a TypeScript subclass that overrides `unregister` with the
+  3.1.0 signature `(name: string, namespace?: string)` still compiles. Such an
+  override drops the handler, though, and `off` is bound to it, so
+  `off(name, namespace, func)` on that subclass removes every handler in the
+  namespace, and `off(name, func, namespace)` removes `func` from `'all'`
+  instead of from `namespace`. An override has to pass every argument on, as in
+  `unregister(name: string, ...args: UnregisterArgs) { super.unregister(name, ...args); }`,
+  for removal by handler to work. In the `(name, namespace, handler)` form
+  the typings reject a third argument that is not a function, `undefined`
+  included, so `off(name, namespace, handler)` with a `handler` that may be
+  undefined is caught at compile time.
+- The bundles are built with Vite 8 instead of Rollup, and the tests run on
+  Vitest 5 instead of Jest. The published bundles keep their formats, their
+  exports (`module.exports` and the UMD global are the constructor itself),
+  ES5 syntax in the CommonJS and UMD bundles, and `"use strict"` inside the
+  UMD factory rather than at the top of the file; new tests check each of
+  these against the built output. The build and test tools need Node ^22.12,
+  ^24 or >=26. The package still supports Node 18, and CI loads the bundles
+  on Node 18 and 20.
+- The project is type checked with TypeScript 7 instead of 5, and a new
+  check makes sure the source needs nothing beyond ES5 at runtime, such as
+  `Array.prototype.find`, `#private` fields or `async` functions. TypeScript
+  7 cannot compile to ES5 or check against an ES5 target, so the build and
+  the ES5 check use TypeScript 6. Switching from TypeScript 5 to 6 for the
+  build does not change the bundles: the output is byte for byte the same.
+  The build fails on a syntax error in the source instead of writing that
+  compiler's output anyway.
+- The source, tests, scripts and hand-written typings are linted with
+  oxlint, including rules that use type information, and `npm test` fails
+  on any lint finding. oxlint is used rather than ESLint because ESLint's
+  TypeScript support, typescript-eslint, does not support TypeScript 7.0.
+  The few findings oxlint raised were fixed without changing the bundles:
+  they are byte for byte the same.
+
+### Fixed
+
+- Registering under an empty-string namespace, with `register`, `on`,
+  `subscribe`, `once` or `onMany`, now uses the default `'all'` namespace, as
+  `unregister` and `isRegistered` already read `''`. Before, the handler was
+  stored under `''`, so `unregister` and `isRegistered` never found it and
+  only `offAll('')` could remove it. `offAll('')` still removes exactly the
+  handlers registered with `''`, so `onMany('', handlers)` followed by
+  `offAll('')` works as before and leaves the handlers registered with no
+  namespace alone.
+- Registering with an `undefined` or `null` namespace, as in
+  `on(name, undefined, func)` or `onMany(undefined, handlers)`, now uses the
+  default `'all'` namespace. Before, the handler was stored under `undefined`
+  or `null`, so, as with `''`, `unregister` and `isRegistered` never found it.
+  As with `''`, `offAll(undefined)` and `offAll(null)` still remove exactly
+  the handlers registered with that value, so `offAll()` with no namespace
+  never clears `'all'`.
+- `unregister` (with the namespace before any handler) and `isRegistered`
+  match a namespace that is falsy but not `undefined`, `null` or `''`, such as
+  `0`, exactly. Before, they read every
+  falsy namespace as `'all'`, so `off(name, 0)` removed the `'all'` handlers
+  and left the ones registered under `0`.
+
 ## [3.1.0] - 2026-10-26
 
 ### Security
@@ -285,6 +379,7 @@ The bundles are unchanged; this release only changes the typings.
 
 - Converted to TypeScript and ES6 modules.
 
+[3.2.0]: https://www.npmjs.com/package/@mdaemon/emitter/v/3.2.0
 [3.1.0]: https://www.npmjs.com/package/@mdaemon/emitter/v/3.1.0
 [3.0.1]: https://www.npmjs.com/package/@mdaemon/emitter/v/3.0.1
 [3.0.0]: https://www.npmjs.com/package/@mdaemon/emitter/v/3.0.0

@@ -1,0 +1,51 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["eslint", "typescript", "unicorn", "oxc", "import", "jsdoc", "vitest"],
+  /* Only the correctness category. The suspicious category flags the
+   * _emitter_ field prefix (no-underscore-dangle) and suggests ES2023 calls
+   * such as toSorted(), which the ES5 source cannot use. */
+  "categories": { "correctness": "error" },
+  "env": { "builtin": true, "es2022": true },
+  "rules": {
+    "no-restricted-imports": ["error", {
+      "paths": [{
+        "name": "vitest",
+        "message": "Use the Vitest globals. A runtime import gives the test file a second copy of the runner on Windows with a lowercase drive letter (see vite.config.ts); type-only imports are fine.",
+        "allowTypeImports": true
+      }]
+    }],
+    "curly": "error",
+    "eqeqeq": "error",
+    "no-var": "error",
+    "prefer-const": "error",
+    "typescript/no-unnecessary-type-assertion": "error",
+    /* The constructor binds every method so it can be detached
+     * (emitter.propagate passed around, Object.assign(this, new Emitter())),
+     * and the aliases are the bound methods themselves. */
+    "typescript/unbound-method": "off",
+    /* The JSDoc defaults document the namespace a missing argument means. */
+    "jsdoc/no-defaults": "off",
+    /* The bare vi.fn() mocks are only checked for their calls and arguments;
+     * typing each one would add noise without catching anything. */
+    "vitest/require-mock-type-parameters": "off",
+    /* The tests check that a call throws, not the wording of its message. */
+    "vitest/require-to-throw-message": "off",
+    /* Vitest's expect takes an optional message as its second argument. */
+    "vitest/valid-expect": ["error", { "maxArgs": 2 }],
+    /* expectWorkingEmitter asserts on a bundle's export in src/emitter.test.js. */
+    "vitest/expect-expect": ["error", { "assertFunctionNames": ["expect", "expectWorkingEmitter"] }]
+  },
+  "overrides": [
+    { "files": ["src/*.test.ts", "src/*.test.js"], "env": { "vitest": true, "node": true } },
+    { "files": ["scripts/**", "vite.config.ts"], "env": { "node": true } },
+    /* The type check catches an undefined name in a TypeScript file, but
+     * tsconfig.json has no allowJs, so nothing else checks the JavaScript
+     * files. The env settings above supply their globals. env.node also
+     * declares require and __dirname, which these ES modules do not have,
+     * and globals cannot take them back; npm run smoke catches such a slip
+     * in scripts/smoke-dist.mjs. */
+    { "files": ["src/*.js", "scripts/**"], "rules": { "no-undef": "error" } }
+  ],
+  /* The minified bundles are build output; the hand-written dist/*.d.ts are linted. */
+  "ignorePatterns": ["dist/*.js", "dist/*.cjs", "dist/*.mjs"]
+}

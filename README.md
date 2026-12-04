@@ -38,8 +38,9 @@ The UMD bundle defines a global `Emitter`.
 ### TypeScript
 
 Typings are included. Besides the default `Emitter` class, the package exports
-the `Callback`, `IEmitterConfig`, `IEvent`, `WarningHandler` and `ErrorHandler`
-types.
+the `Callback`, `IEmitterConfig`, `IEvent`, `WarningHandler`, `ErrorHandler`
+and `UnregisterArgs` types. `UnregisterArgs` is the type of the arguments
+`unregister` takes after the name, for a subclass that overrides it.
 
 ```ts
 import Emitter, { type IEmitterConfig } from "@mdaemon/emitter";
@@ -56,6 +57,13 @@ import Emitter, { type IEmitterConfig } from "@mdaemon/emitter";
  * function Messages() { 
  *   Object.assign(this, new Emitter());
  * }
+ *
+ * a subclass that overrides a method should pass every argument on, for
+ * example unregister(name, ...args) { super.unregister(name, ...args); }
+ * (in TypeScript, ...args: UnregisterArgs). Otherwise off(name, namespace,
+ * handler) loses the handler and removes every handler for that name in the
+ * namespace, and off(name, handler, namespace) loses the namespace and
+ * removes the handler from "all"
  */
 
 // every option may be omitted, and the config is frozen once set
@@ -64,7 +72,8 @@ const emitter = new Emitter({
     maxListeners: 20,     // defaults to 50
     maxOnceListeners: 40, // defaults to 50
 
-    // called when a limit is reached and a handler is turned away.
+    // called when a limit is reached and a handler is turned away, or when
+    // off(name, namespace, handler) is given a handler that is not a function.
     // defaults to console.warn
     onWarning: (message) => { console.warn(message); },
 
@@ -107,6 +116,39 @@ emitter.emit("queued");
 
 // off removes every handler for that name and namespace
 emitter.off("queued", "namespace");
+
+// pass the handler to remove just that one. It goes where register takes it:
+// off(name, func), off(name, func, namespace) or off(name, namespace, func).
+// Without a namespace only the "all" namespace is searched, as with off(name)
+const announce = () => { console.log("announce"); };
+const audit = () => { console.log("audit"); };
+
+emitter.on("saved", announce);
+emitter.on("saved", audit);
+emitter.off("saved", announce);
+
+emitter.emit("saved");
+// audit
+
+// this also cancels a once handler before it fires. During an emit, a
+// regular handler that is removed still runs in that emit, but a once handler
+// removed by a regular handler does not
+const firstSave = () => { console.log("first save"); };
+emitter.once("saved", firstSave);
+emitter.off("saved", firstSave);
+
+emitter.emit("saved");
+// audit
+
+// an undefined or null handler counts as none, so off("saved", undefined)
+// is off("saved") and removes every "saved" handler in the "all" namespace:
+// check a handler variable before passing it. Any other handler that is not a
+// function removes nothing and is reported to onWarning, so that mistake
+// cannot remove the event's other handlers
+emitter.off("saved", "namespace", "audit");
+// The handler to remove from event saved is not a function, so nothing was removed
+
+emitter.off("saved", audit);
 
 // event names may contain wildcards: "*" matches any run of characters and
 // "?" matches exactly one. The whole name has to match, so "user.*" matches
@@ -155,6 +197,12 @@ try {
     // The handler registered for event oops must be a function
 }
 
+// an empty namespace means the default "all", the same as leaving it out
+emitter.on("blank", "", () => { console.log("blank"); });
+emitter.isRegistered("blank");
+// true
+emitter.off("blank");
+
 // onMany allows you to register/subscribe multiple items at once
 emitter.onMany("namespace", {
     "test": (input) => { console.log("test", input); },
@@ -176,6 +224,8 @@ emitter.propagate("another test", "test2");
 // test2 another test
 
 // offAll will remove all subscriptions for a given namespace
+// (offAll("") removes only the handlers registered with "", and likewise for
+// undefined and null, so offAll() never clears the default "all" namespace)
 emitter.offAll("namespace");
 
 emitter.emit("test", "nothing will be logged");

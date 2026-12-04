@@ -103,8 +103,12 @@ typings/
 .tern-port
 
 src/
-rollup.config.js
+scripts/
+vite.config.ts
+tsconfig.json
+tsconfig.es5.json
 package-lock.json
 .gitattributes
 .gitignore
 .github
+.oxlintrc.json
